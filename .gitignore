@@ -26,3 +26,6 @@
 .env
 .env
 .env
+docs/
+supervisord.conf
+.php-version

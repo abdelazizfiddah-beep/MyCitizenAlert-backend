@@ -1,27 +1,48 @@
-FROM php:8.3-fpm-alpine
+FROM php:8.3-fpm-alpine AS base
 
 RUN apk add --no-cache \
-  git curl unzip libpng-dev libjpeg-turbo-dev libwebp-dev \
-  icu-dev oniguruma-dev libzip-dev linux-headers \
-  $PHPIZE_DEPS
+    git \
+    curl \
+    libpng-dev \
+    libzip-dev \
+    zip \
+    unzip \
+    icu-dev \
+    oniguruma-dev \
+    && docker-php-ext-install \
+    pdo_mysql \
+    zip \
+    intl \
+    mbstring \
+    opcache
 
-RUN docker-php-ext-configure gd --with-jpeg --with-webp \
-  && docker-php-ext-install -j$(nproc) \
-     pdo_mysql intl mbstring zip gd opcache pcntl
-
-RUN pecl install redis && docker-php-ext-enable redis
-
-COPY --from=composer:2.7 /usr/bin/composer /usr/bin/composer
+COPY --from=composer:latest /usr/bin/composer /usr/bin/composer
 
 WORKDIR /var/www/html
 
+FROM base AS builder
+
+COPY composer.json composer.lock ./
+RUN composer install --no-dev --optimize-autoloader --no-scripts --no-interaction
+
 COPY . .
+RUN composer dump-autoload --optimize --classmap-authoritative
 
-RUN if [ -f composer.json ]; then \
-  composer install --no-dev --optimize-autoloader --no-interaction; \
-fi
+FROM base AS production
 
-RUN chown -R www-data:www-data var
+WORKDIR /var/www/html
+
+COPY --from=builder /var/www/html /var/www/html
+
+RUN chown -R www-data:www-data /var/www/html/var \
+    && chmod -R 755 /var/www/html/var
+
+COPY docker/php/php.ini /usr/local/etc/php/conf.d/app.ini
+COPY docker/php/opcache.ini /usr/local/etc/php/conf.d/opcache.ini
 
 EXPOSE 9000
+
+HEALTHCHECK --interval=30s --timeout=3s \
+    CMD curl -f http://localhost/health || exit 1
+
 CMD ["php-fpm"]
